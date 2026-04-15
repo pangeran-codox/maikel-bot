@@ -1,0 +1,32 @@
+{
+  "modules": {
+    "mikrotik": {
+      "active": true,
+      "description": "Manajemen jaringan Mikrotik",
+      "keywords": [
+        "mikrotik", "router", "hotspot", "bandwidth", "ip", "ppp", "user",
+        "interface", "firewall", "jaringan", "network", "ether", "wlan",
+        "down", "up", "mati", "nyala", "putus", "disconnect", "offline",
+        "traffic", "speed", "kecepatan", "cpu", "ram", "memory", "uptime",
+        "pppoe", "pelanggan", "koneksi", "cek", "monitor", "status",
+        "arp", "mac", "route", "queue", "limit", "reboot", "restart",
+        "internet", "aman", "online", "ping", "koneksi", "isp", "wan",
+        "sumber", "link", "sinyal", "provider", "gateway", "dns",
+        "berapa", "siapa", "aktif", "mana", "ada"
+      ],
+      "handler": "modules.mikrotik.handler"
+    },
+    "booking": {
+      "active": false,
+      "description": "Sistem booking & reservasi",
+      "keywords": ["booking", "reservasi", "jadwal", "pesan", "kamar", "slot"],
+      "handler": "modules.booking.handler"
+    },
+    "eduzone": {
+      "active": false,
+      "description": "Platform edukasi",
+      "keywords": ["belajar", "kursus", "materi", "quiz", "ujian", "nilai"],
+      "handler": "modules.eduzone.handler"
+    }
+  }
+}

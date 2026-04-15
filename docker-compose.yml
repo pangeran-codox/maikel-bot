@@ -1,0 +1,25 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: maikel-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB:       maikel_bot
+      POSTGRES_USER:     maikel
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-maikel123}
+    ports:
+      - "5432:5432"
+    volumes:
+      - maikel_pgdata:/var/lib/postgresql/data
+      - ./database:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U maikel -d maikel_bot"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  maikel_pgdata:
+    driver: local
