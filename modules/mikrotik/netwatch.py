@@ -27,6 +27,10 @@ def handle_netwatch(router_name: str, host: str, status: str,
 
     print(f"[netwatch] {router_name} | {host} | {status} | isp={isp} (sebelumnya: {prev})")
 
+    if prev == status:
+        print(f"[netwatch] Skip notif — status tidak berubah (status={status})")
+        return
+
     # Update state
     if router_name not in _last_status:
         _last_status[router_name] = {}
