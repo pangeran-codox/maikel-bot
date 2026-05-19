@@ -23,6 +23,11 @@ async def lifespan(app: FastAPI):
         start_monitor()
     except Exception as e:
         print(f"[startup] WARNING: Gagal start mikrotik monitor: {e}")
+    try:
+        from modules.mikrotik.netwatch import start_silence_monitor
+        start_silence_monitor()
+    except Exception as e:
+        print(f"[startup] WARNING: Gagal start netwatch silence monitor: {e}")
     yield
     # Shutdown — tidak perlu cleanup, daemon thread otomatis berhenti
 

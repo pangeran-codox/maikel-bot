@@ -13,10 +13,90 @@ Payload yang didukung:
 """
 
 from datetime import datetime
+import time
+import threading
 
 # Track status sebelumnya
 # {router_name: {host: "up"/"down"}}
 _last_status: dict = {}
+
+NETWATCH_SILENCE_THRESHOLD = 600
+NETWATCH_SILENCE_CHECK_INTERVAL = 60
+
+_monitor_start_ts: float = time.time()
+_last_event_ts: dict = {}
+_silence_alerted: dict = {}
+_silence_thread: threading.Thread | None = None
+_silence_lock = threading.Lock()
+
+
+def start_silence_monitor():
+    global _silence_thread
+    if _silence_thread and _silence_thread.is_alive():
+        return
+    t = threading.Thread(target=_silence_loop, daemon=True)
+    t.start()
+    _silence_thread = t
+
+
+def _silence_loop():
+    while True:
+        try:
+            now = time.time()
+            try:
+                from services.router_manager import get_all_routers
+                routers = get_all_routers(active_only=True)
+            except Exception as e:
+                print(f"[netwatch] Error ambil router list: {e}")
+                routers = []
+
+            now_str = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+
+            for router in routers:
+                router_name = router.get("name") or "unknown"
+                location = router.get("location", "-")
+                with _silence_lock:
+                    last_ts = _last_event_ts.get(router_name, _monitor_start_ts)
+                    alerted = _silence_alerted.get(router_name, False)
+
+                if (now - last_ts) >= NETWATCH_SILENCE_THRESHOLD and not alerted:
+                    msg = (
+                        f"🔴 *ALERT: Netwatch Router Tidak Masuk!*\n\n"
+                        f"🏷 Router  : {router_name}\n"
+                        f"📍 Lokasi  : {location}\n"
+                        f"🕐 Waktu   : {now_str}\n\n"
+                        f"Tidak ada koneksi/event Netwatch dari router ini selama 10 menit.\n"
+                        f"Cek apakah router offline atau endpoint netwatch tidak terjangkau dari router."
+                    )
+                    _send_to_owner(msg)
+                    with _silence_lock:
+                        _silence_alerted[router_name] = True
+        except Exception as e:
+            print(f"[netwatch] Error silence monitor: {e}")
+
+        time.sleep(NETWATCH_SILENCE_CHECK_INTERVAL)
+
+
+def _mark_netwatch_seen(router_name: str, host: str, status: str):
+    now = time.time()
+    send_recovery = False
+    with _silence_lock:
+        _last_event_ts[router_name] = now
+        if _silence_alerted.get(router_name):
+            _silence_alerted[router_name] = False
+            send_recovery = True
+
+    if send_recovery:
+        now_str = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+        msg = (
+            f"🟢 *RECOVERY: Netwatch Kembali!*\n\n"
+            f"🏷 Router  : {router_name}\n"
+            f"🌐 Host    : {host}\n"
+            f"📶 Status  : {status}\n"
+            f"🕐 Waktu   : {now_str}\n\n"
+            f"Event Netwatch dari Mikrotik sudah diterima kembali."
+        )
+        _send_to_owner(msg)
 
 
 def handle_netwatch(router_name: str, host: str, status: str,
@@ -26,6 +106,12 @@ def handle_netwatch(router_name: str, host: str, status: str,
     prev    = _last_status.get(router_name, {}).get(host)
 
     print(f"[netwatch] {router_name} | {host} | {status} | isp={isp} (sebelumnya: {prev})")
+
+    _mark_netwatch_seen(router_name, host, status)
+
+    if prev == status:
+        print(f"[netwatch] Skip notif — status tidak berubah (status={status})")
+        return
 
     # Update state
     if router_name not in _last_status:
