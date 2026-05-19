@@ -100,8 +100,14 @@ def _check_public_ip(router: dict):
     name       = router["name"]
     location   = router.get("location", "-")
     port       = router.get("port", 8728)
-    public_ip  = router.get("public_ip")
-    public_ip2 = router.get("public_ip2")
+    def _norm_ip(v):
+        v = (v or "").strip()
+        if not v or v.lower() in {"null", "none"}:
+            return None
+        return v
+
+    public_ip  = _norm_ip(router.get("public_ip"))
+    public_ip2 = _norm_ip(router.get("public_ip2"))
     now_str    = datetime.now().strftime("%d/%m/%Y %H:%M")
 
     if not public_ip and not public_ip2:

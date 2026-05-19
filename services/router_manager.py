@@ -12,7 +12,8 @@ def get_all_routers(active_only: bool = True) -> list:
     sql = """
         SELECT id, name, host, port, username, password,
                location, description, is_active, type,
-               public_ip, public_ip2
+               NULLIF(BTRIM(public_ip), '') AS public_ip,
+               NULLIF(BTRIM(public_ip2), '') AS public_ip2
         FROM routers
     """
     if active_only:
@@ -28,7 +29,8 @@ def get_router(name: str) -> dict:
         """
         SELECT id, name, host, port, username, password,
                location, description, is_active, type,
-               public_ip, public_ip2
+               NULLIF(BTRIM(public_ip), '') AS public_ip,
+               NULLIF(BTRIM(public_ip2), '') AS public_ip2
         FROM routers WHERE name = %s AND is_active = true
         """,
         (name,), fetch="one"
