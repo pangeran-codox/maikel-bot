@@ -9,7 +9,12 @@ from services.database import _execute
 # ── CRUD Router ───────────────────────────────────────────
 def get_all_routers(active_only: bool = True) -> list:
     """Ambil semua router dari database."""
-    sql = "SELECT id, name, host, port, username, location, description, is_active FROM routers"
+    sql = """
+        SELECT id, name, host, port, username, password,
+               location, description, is_active, type,
+               public_ip, public_ip2
+        FROM routers
+    """
     if active_only:
         sql += " WHERE is_active = true"
     sql += " ORDER BY id"
@@ -20,28 +25,35 @@ def get_all_routers(active_only: bool = True) -> list:
 def get_router(name: str) -> dict:
     """Ambil satu router by name."""
     row = _execute(
-        "SELECT * FROM routers WHERE name = %s AND is_active = true",
+        """
+        SELECT id, name, host, port, username, password,
+               location, description, is_active, type,
+               public_ip, public_ip2
+        FROM routers WHERE name = %s AND is_active = true
+        """,
         (name,), fetch="one"
     )
     return dict(row) if row else None
 
 
 def add_router(name: str, host: str, port: int, username: str,
-               password: str, location: str = "", description: str = "") -> dict:
+               password: str, location: str = "", description: str = "",
+               public_ip: str = "", public_ip2: str = "") -> dict:
     """Tambah router baru."""
     _execute(
         """
-        INSERT INTO routers (name, host, port, username, password, location, description)
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        INSERT INTO routers (name, host, port, username, password, location, description, public_ip, public_ip2)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
-        (name, host, port, username, password, location, description)
+        (name, host, port, username, password, location, description, public_ip, public_ip2)
     )
     return get_router(name)
 
 
 def update_router(name: str, **kwargs) -> dict:
     """Update field router."""
-    allowed = {"host", "port", "username", "password", "location", "description", "is_active"}
+    allowed = {"host", "port", "username", "password", "location", "description",
+               "is_active", "public_ip", "public_ip2"}
     fields  = {k: v for k, v in kwargs.items() if k in allowed}
     if not fields:
         return get_router(name)
@@ -107,7 +119,7 @@ def test_router_connection(name: str) -> dict:
             password=router["password"],
             timeout=5,
         ) as api:
-            data = api.query("/system/resource/print")
+            data   = api.query("/system/resource/print")
             uptime = data[0].get("uptime", "-") if data else "-"
         return {"success": True, "uptime": uptime, "router": name}
     except Exception as e:

@@ -2,17 +2,33 @@ import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, HTTPException, Header
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from core import router, auth
 from modules.lab.api import router as lab_router
 
-app = FastAPI(title="Maikel Bot API", version="1.0.0")
-app.include_router(lab_router)
-
 BOT_TOKEN    = os.getenv("BOT_TOKEN", "")
 FONNTE_TOKEN = os.getenv("FONNTE_TOKEN", "")
+
+
+# ── Lifespan (startup/shutdown) ───────────────────────────
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup — jalankan mikrotik monitor di background
+    try:
+        from modules.mikrotik.alert import start_monitor
+        start_monitor()
+    except Exception as e:
+        print(f"[startup] WARNING: Gagal start mikrotik monitor: {e}")
+    yield
+    # Shutdown — tidak perlu cleanup, daemon thread otomatis berhenti
+
+
+app = FastAPI(title="Maikel Bot API", version="1.0.0", lifespan=lifespan)
+app.include_router(lab_router)
 
 
 # ── Models ────────────────────────────────────────────────
@@ -45,13 +61,10 @@ async def chat(req: ChatRequest):
         from modules.wa.handler import handle
         from services.identity import normalize_phone
 
-        # session_id dari JS sudah berupa nomor HP bersih (6281xxx)
-        # hasil split '@' dari msg.from di whatsapp-web.js
         phone = normalize_phone(session_id)
 
-        # Deteksi jika masih LID (seharusnya tidak terjadi lagi setelah fix JS)
-        if len(phone) > 15 or not phone.startswith("62"):
-            print(f"[chat] WARNING: nomor tidak valid ({phone}), kemungkinan LID")
+        if not phone:
+            print(f"[chat] WARNING: nomor tidak valid ({session_id}), kemungkinan LID")
             return ChatResponse(response=(
                 "❌ Tidak dapat mengidentifikasi nomor Anda.\n"
                 "Hubungi admin untuk bantuan."
@@ -115,30 +128,28 @@ async def webhook_fonnte(request: Request):
 
     print(f"[fonnte] Payload masuk: {payload}")
 
-    # Ambil data dari payload Fonnte
     phone   = payload.get("sender", "") or payload.get("phone", "")
     message = payload.get("message", "") or payload.get("text", "")
 
     if not phone or not message:
         return JSONResponse(content={"success": False, "error": "Phone atau message kosong"})
 
-    # Skip pesan dari bot sendiri
     if payload.get("is_me") or payload.get("fromMe"):
         return JSONResponse(content={"success": True, "note": "Pesan dari bot sendiri, skip"})
 
-    # Fix: Fonnte kadang isi message dengan 'non-button message'
     if message == "non-button message":
         message = payload.get("pesan", "")
     if not message:
         return JSONResponse(content={"success": False, "error": "Pesan kosong"})
 
-    # Normalize phone
     from services.identity import normalize_phone
     clean_phone = normalize_phone(phone)
 
+    if not clean_phone:
+        return JSONResponse(content={"success": False, "error": "Nomor tidak valid"})
+
     print(f"[fonnte] Pesan dari {clean_phone}: {message}")
 
-    # Handle command
     try:
         from modules.wa.handler import handle
         response = handle(clean_phone, message)
@@ -146,7 +157,6 @@ async def webhook_fonnte(request: Request):
         print(f"[fonnte] Error handle command: {e}")
         response = "Terjadi kesalahan. Coba lagi."
 
-    # Kirim balik via Fonnte dengan delay
     if response:
         import asyncio
         await asyncio.sleep(1)
@@ -162,3 +172,50 @@ async def webhook_fonnte(request: Request):
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+# ── Netwatch dari Mikrotik ────────────────────────────────
+
+@app.post("/api/mikrotik/netwatch")
+async def mikrotik_netwatch(request: Request):
+    """
+    Endpoint untuk Netwatch Mikrotik.
+    Mikrotik kirim POST ke sini saat status host berubah (up/down).
+
+    Payload:
+    {
+        "router": "nama-router",   <- nama router di DB
+        "host":   "8.8.8.8",      <- host yang dimonitor
+        "status": "down"           <- "up" atau "down"
+    }
+    """
+    try:
+        payload = await request.json()
+    except Exception:
+        form    = await request.form()
+        payload = dict(form)
+
+    print(f"[netwatch] Payload masuk: {payload}")
+
+    router_name = payload.get("router", "unknown")
+    host        = payload.get("host", "-")
+    status      = payload.get("status", "").lower()
+
+    if status not in ("up", "down"):
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "error": "Field 'status' harus 'up' atau 'down'"}
+        )
+
+    try:
+        from modules.mikrotik.netwatch import handle_netwatch
+        isp   = payload.get("isp")
+        label = payload.get("label")
+        handle_netwatch(router_name, host, status, isp, label)
+        return JSONResponse(content={"success": True})
+    except Exception as e:
+        print(f"[netwatch] Error: {e}")
+        return JSONResponse(
+            status_code=500,
+            content={"success": False, "error": str(e)}
+        )
