@@ -50,6 +50,7 @@ def _execute(sql: str, params=None, fetch: str = None):
 
 
 # ── Chat History ──────────────────────────────────────────
+
 def save_message(session_id: str, role: str, content: str, module: str = None):
     _execute(
         "INSERT INTO chat_history (session_id, role, content, module) VALUES (%s, %s, %s, %s)",
@@ -57,25 +58,57 @@ def save_message(session_id: str, role: str, content: str, module: str = None):
     )
 
 
-def load_history(session_id: str, limit: int = 20) -> list:
-    rows = _execute(
-        """
-        SELECT role, content, created_at FROM chat_history
-        WHERE session_id = %s ORDER BY created_at DESC LIMIT %s
-        """,
-        (session_id, limit), fetch="all",
-    )
+def load_history(session_id: str, limit: int = 20, module: str = None) -> list:
+    """
+    Load chat history untuk session tertentu.
+    Jika module diisi, hanya ambil history dengan module tersebut.
+    """
+    if module:
+        rows = _execute(
+            """
+            SELECT role, content, created_at FROM chat_history
+            WHERE session_id = %s AND module = %s
+            ORDER BY created_at DESC LIMIT %s
+            """,
+            (session_id, module, limit),
+            fetch="all",
+        )
+    else:
+        rows = _execute(
+            """
+            SELECT role, content, created_at FROM chat_history
+            WHERE session_id = %s
+            ORDER BY created_at DESC LIMIT %s
+            """,
+            (session_id, limit),
+            fetch="all",
+        )
+
     if not rows:
         return []
     return [{"role": r["role"], "content": r["content"], "timestamp": r["created_at"]}
             for r in reversed(rows)]
 
 
-def clear_history(session_id: str):
-    _execute("DELETE FROM chat_history WHERE session_id = %s", (session_id,))
+def clear_history(session_id: str, module: str = None):
+    """
+    Hapus history untuk session tertentu.
+    Jika module diisi, hanya hapus history dengan module tersebut.
+    """
+    if module:
+        _execute(
+            "DELETE FROM chat_history WHERE session_id = %s AND module = %s",
+            (session_id, module),
+        )
+    else:
+        _execute(
+            "DELETE FROM chat_history WHERE session_id = %s",
+            (session_id,),
+        )
 
 
 # ── Auth Log ──────────────────────────────────────────────
+
 def log_auth(session_id: str, event: str, detail: str = "", ip: str = ""):
     _execute(
         "INSERT INTO auth_log (session_id, event, detail, ip_address) VALUES (%s, %s, %s, %s)",
@@ -92,6 +125,7 @@ def get_auth_logs(limit: int = 20) -> list:
 
 
 # ── Session Management ────────────────────────────────────
+
 def get_or_create_session(session_id: str) -> dict:
     row = _execute("SELECT * FROM sessions WHERE session_id = %s", (session_id,), fetch="one")
     if row:
@@ -116,6 +150,7 @@ def update_session(session_id: str, **kwargs):
 
 
 # ── User Management ───────────────────────────────────────
+
 def get_user(username: str) -> dict:
     return _execute("SELECT * FROM users WHERE username = %s", (username,), fetch="one")
 
@@ -129,6 +164,7 @@ def list_users() -> list:
 
 
 # ── Health check ──────────────────────────────────────────
+
 def ping() -> bool:
     try:
         _execute("SELECT 1")

@@ -1,16 +1,16 @@
 """
 Mikrotik Alert Monitor — background task yang jalan periodik.
 
-Monitoring:
-1. Cek IP publik router (ISP 1 & ISP 2) via TCP connect
-2. Cek CPU & RAM via Mikrotik API (kalau router reachable)
-3. Cek interface down
+ip_type per router:
+  none   → tidak ada IP publik (di belakang NAT/tunnel)
+  single → 1 IP publik, 1 ISP
+  subnet → 1 ISP, banyak IP dalam 1 subnet (cek 1 IP saja)
+  dual   → 2 ISP berbeda (cek keduanya independen)
 
-Offline detection:
-- Cek TCP ke public_ip:port (ISP 1) dan public_ip2:port (ISP 2)
-- Kalau keduanya gagal → internet mati total
-- Kalau salah satu gagal → ISP tertentu mati
-- Netwatch tetap jalan untuk deteksi realtime
+monitor_mode per router:
+  active  → bot polling saja
+  passive → tunggu Netwatch saja, skip polling
+  both    → polling + terima Netwatch
 
 Tidak kirim alert yang sama berulang (cooldown 30 menit).
 Grace period 3 menit saat startup.
@@ -27,10 +27,12 @@ CPU_THRESHOLD   = 80
 RAM_THRESHOLD   = 80
 COOLDOWN        = 1800     # 30 menit
 STARTUP_GRACE   = 180      # 3 menit grace period
-TCP_TIMEOUT     = 5        # Timeout TCP connect check
+TCP_TIMEOUT     = 5
+
+# Interface yang diabaikan dari alert
+IGNORE_INTERFACES = ["wg-vpn", "ovpn-server1", "spdtst", "sstp-out1", "lab-sma"]
 
 # ── State ─────────────────────────────────────────────────
-_start_time  = time.time()
 _alert_state : dict = {}
 _prev_status : dict = {}
 
@@ -83,7 +85,7 @@ def _send_alert(message: str):
         print(f"[alert] Error send alert: {e}")
 
 
-# ── Public IP Check ───────────────────────────────────────
+# ── TCP Check ─────────────────────────────────────────────
 
 def _tcp_check(host: str, port: int) -> bool:
     """Cek apakah host:port reachable via TCP."""
@@ -95,119 +97,162 @@ def _tcp_check(host: str, port: int) -> bool:
         return False
 
 
+# ── Public IP Check ───────────────────────────────────────
+
 def _check_public_ip(router: dict):
-    """Cek konektivitas ISP via IP publik."""
-    name       = router["name"]
-    location   = router.get("location", "-")
-    port       = router.get("port", 8728)
-    def _norm_ip(v):
-        v = (v or "").strip()
-        if not v or v.lower() in {"null", "none"}:
-            return None
-        return v
+    """
+    Cek konektivitas ISP berdasarkan ip_type:
+      none   → skip
+      single → cek 1 IP publik saja
+      subnet → cek 1 IP publik saja (representasi subnet)
+      dual   → cek ISP1 dan ISP2 independen
+    """
+    name      = router["name"]
+    location  = router.get("location", "-")
+    port      = router.get("port", 8728)
+    ip_type   = router.get("ip_type", "none")
+    public_ip  = router.get("public_ip")
+    public_ip2 = router.get("public_ip2")
+    isp1_name  = router.get("isp1_name") or "ISP 1"
+    isp2_name  = router.get("isp2_name") or "ISP 2"
+    now_str   = datetime.now().strftime("%d/%m/%Y %H:%M")
 
-    public_ip  = _norm_ip(router.get("public_ip"))
-    public_ip2 = _norm_ip(router.get("public_ip2"))
-    now_str    = datetime.now().strftime("%d/%m/%Y %H:%M")
+    # Tidak ada IP publik → skip
+    if ip_type == "none" or not public_ip:
+        return
 
-    if not public_ip and not public_ip2:
-        return  # Tidak ada IP publik yang dikonfigurasi, skip
-
-    isp1_ok = _tcp_check(public_ip, port)  if public_ip  else None
-    isp2_ok = _tcp_check(public_ip2, port) if public_ip2 else None
-
-    print(f"[alert] {name} ISP1={isp1_ok} ISP2={isp2_ok}")
-
-    # ── Internet mati total ───────────────────────────────
-    if public_ip and public_ip2:
-        both_down = (not isp1_ok and not isp2_ok)
-        prev_both = _get_prev(name, "both_down")
-
-        if both_down:
-            if prev_both != True and _should_alert(name, "both_down"):
-                _mark_alerted(name, "both_down")
-                _send_alert(
-                    f"🔴 *ALERT: Internet Mati Total!*\n\n"
-                    f"🏷 Router  : {name}\n"
-                    f"📍 Lokasi  : {location}\n"
-                    f"🕐 Waktu   : {now_str}\n"
-                    f"📡 ISP 1   : {public_ip} ❌\n"
-                    f"📡 ISP 2   : {public_ip2} ❌\n\n"
-                    f"Kedua ISP tidak dapat dijangkau!"
-                )
-            _set_prev(name, "both_down", True)
-            # Kalau keduanya mati, tidak perlu cek per-ISP
-            return
-        else:
-            if prev_both == True:
-                print(f"[alert] {name} internet pulih kembali")
-                _clear_alert(name, "both_down")
-                _send_alert(
-                    f"🟢 *RECOVERY: Internet Pulih!*\n\n"
-                    f"🏷 Router  : {name}\n"
-                    f"📍 Lokasi  : {location}\n"
-                    f"🕐 Waktu   : {now_str}\n\n"
-                    f"✅ Koneksi internet sudah kembali normal."
-                )
-            _set_prev(name, "both_down", False)
-
-    # ── ISP 1 ─────────────────────────────────────────────
-    if public_ip and isp1_ok is not None:
+    # ── Single / Subnet → cek 1 IP saja ──────────────────
+    if ip_type in ("single", "subnet"):
+        isp1_ok   = _tcp_check(public_ip, port)
         prev_isp1 = _get_prev(name, "isp1_down")
+
+        print(f"[alert] {name} ({ip_type}) {isp1_name}={isp1_ok}")
 
         if not isp1_ok:
             if prev_isp1 != True and _should_alert(name, "isp1_down"):
                 _mark_alerted(name, "isp1_down")
                 _send_alert(
-                    f"🔴 *ALERT: ISP 1 Down!*\n\n"
+                    f"🔴 *ALERT: Internet Down!*\n\n"
                     f"🏷 Router  : {name}\n"
                     f"📍 Lokasi  : {location}\n"
-                    f"📡 ISP 1   : {public_ip}:{port}\n"
+                    f"📡 ISP     : {isp1_name}\n"
+                    f"🌐 IP      : {public_ip}:{port}\n"
                     f"🕐 Waktu   : {now_str}\n\n"
-                    f"⚠️ Failover ke ISP 2 otomatis aktif."
+                    f"⚠️ Koneksi internet tidak dapat dijangkau!"
                 )
             _set_prev(name, "isp1_down", True)
         else:
             if prev_isp1 == True:
                 _clear_alert(name, "isp1_down")
                 _send_alert(
-                    f"🟢 *RECOVERY: ISP 1 Online!*\n\n"
+                    f"🟢 *RECOVERY: Internet Online!*\n\n"
                     f"🏷 Router  : {name}\n"
                     f"📍 Lokasi  : {location}\n"
-                    f"📡 ISP 1   : {public_ip}:{port}\n"
+                    f"📡 ISP     : {isp1_name}\n"
+                    f"🌐 IP      : {public_ip}:{port}\n"
                     f"🕐 Waktu   : {now_str}\n\n"
-                    f"✅ ISP 1 sudah online kembali."
+                    f"✅ Koneksi internet sudah kembali normal."
                 )
             _set_prev(name, "isp1_down", False)
+        return
 
-    # ── ISP 2 ─────────────────────────────────────────────
-    if public_ip2 and isp2_ok is not None:
-        prev_isp2 = _get_prev(name, "isp2_down")
+    # ── Dual → cek ISP1 dan ISP2 independen ──────────────
+    if ip_type == "dual":
+        isp1_ok = _tcp_check(public_ip, port)  if public_ip  else None
+        isp2_ok = _tcp_check(public_ip2, port) if public_ip2 else None
 
-        if not isp2_ok:
-            if prev_isp2 != True and _should_alert(name, "isp2_down"):
-                _mark_alerted(name, "isp2_down")
-                _send_alert(
-                    f"🔴 *ALERT: ISP 2 Down!*\n\n"
-                    f"🏷 Router  : {name}\n"
-                    f"📍 Lokasi  : {location}\n"
-                    f"📡 ISP 2   : {public_ip2}:{port}\n"
-                    f"🕐 Waktu   : {now_str}\n\n"
-                    f"⚠️ ISP 2 backup tidak dapat dijangkau!"
-                )
-            _set_prev(name, "isp2_down", True)
-        else:
-            if prev_isp2 == True:
-                _clear_alert(name, "isp2_down")
-                _send_alert(
-                    f"🟢 *RECOVERY: ISP 2 Online!*\n\n"
-                    f"🏷 Router  : {name}\n"
-                    f"📍 Lokasi  : {location}\n"
-                    f"📡 ISP 2   : {public_ip2}:{port}\n"
-                    f"🕐 Waktu   : {now_str}\n\n"
-                    f"✅ ISP 2 sudah online kembali."
-                )
-            _set_prev(name, "isp2_down", False)
+        print(f"[alert] {name} (dual) {isp1_name}={isp1_ok} {isp2_name}={isp2_ok}")
+
+        # Keduanya mati
+        if public_ip and public_ip2:
+            both_down = (not isp1_ok and not isp2_ok)
+            prev_both = _get_prev(name, "both_down")
+
+            if both_down:
+                if prev_both != True and _should_alert(name, "both_down"):
+                    _mark_alerted(name, "both_down")
+                    _send_alert(
+                        f"🔴 *ALERT: Internet Mati Total!*\n\n"
+                        f"🏷 Router  : {name}\n"
+                        f"📍 Lokasi  : {location}\n"
+                        f"🕐 Waktu   : {now_str}\n"
+                        f"📡 {isp1_name} : {public_ip} ❌\n"
+                        f"📡 {isp2_name} : {public_ip2} ❌\n\n"
+                        f"Kedua ISP tidak dapat dijangkau!"
+                    )
+                _set_prev(name, "both_down", True)
+                return
+            else:
+                if prev_both == True:
+                    _clear_alert(name, "both_down")
+                    _send_alert(
+                        f"🟢 *RECOVERY: Internet Pulih!*\n\n"
+                        f"🏷 Router  : {name}\n"
+                        f"📍 Lokasi  : {location}\n"
+                        f"🕐 Waktu   : {now_str}\n\n"
+                        f"✅ Koneksi internet sudah kembali normal."
+                    )
+                _set_prev(name, "both_down", False)
+
+        # ISP 1
+        if public_ip and isp1_ok is not None:
+            prev_isp1 = _get_prev(name, "isp1_down")
+            if not isp1_ok:
+                if prev_isp1 != True and _should_alert(name, "isp1_down"):
+                    _mark_alerted(name, "isp1_down")
+                    _send_alert(
+                        f"🔴 *ALERT: {isp1_name} Down!*\n\n"
+                        f"🏷 Router  : {name}\n"
+                        f"📍 Lokasi  : {location}\n"
+                        f"📡 ISP     : {isp1_name}\n"
+                        f"🌐 IP      : {public_ip}:{port}\n"
+                        f"🕐 Waktu   : {now_str}\n\n"
+                        f"⚠️ Failover ke {isp2_name} otomatis aktif."
+                    )
+                _set_prev(name, "isp1_down", True)
+            else:
+                if prev_isp1 == True:
+                    _clear_alert(name, "isp1_down")
+                    _send_alert(
+                        f"🟢 *RECOVERY: {isp1_name} Online!*\n\n"
+                        f"🏷 Router  : {name}\n"
+                        f"📍 Lokasi  : {location}\n"
+                        f"📡 ISP     : {isp1_name}\n"
+                        f"🌐 IP      : {public_ip}:{port}\n"
+                        f"🕐 Waktu   : {now_str}\n\n"
+                        f"✅ {isp1_name} sudah online kembali."
+                    )
+                _set_prev(name, "isp1_down", False)
+
+        # ISP 2
+        if public_ip2 and isp2_ok is not None:
+            prev_isp2 = _get_prev(name, "isp2_down")
+            if not isp2_ok:
+                if prev_isp2 != True and _should_alert(name, "isp2_down"):
+                    _mark_alerted(name, "isp2_down")
+                    _send_alert(
+                        f"🔴 *ALERT: {isp2_name} Down!*\n\n"
+                        f"🏷 Router  : {name}\n"
+                        f"📍 Lokasi  : {location}\n"
+                        f"📡 ISP     : {isp2_name}\n"
+                        f"🌐 IP      : {public_ip2}:{port}\n"
+                        f"🕐 Waktu   : {now_str}\n\n"
+                        f"⚠️ {isp2_name} backup tidak dapat dijangkau!"
+                    )
+                _set_prev(name, "isp2_down", True)
+            else:
+                if prev_isp2 == True:
+                    _clear_alert(name, "isp2_down")
+                    _send_alert(
+                        f"🟢 *RECOVERY: {isp2_name} Online!*\n\n"
+                        f"🏷 Router  : {name}\n"
+                        f"📍 Lokasi  : {location}\n"
+                        f"📡 ISP     : {isp2_name}\n"
+                        f"🌐 IP      : {public_ip2}:{port}\n"
+                        f"🕐 Waktu   : {now_str}\n\n"
+                        f"✅ {isp2_name} sudah online kembali."
+                    )
+                _set_prev(name, "isp2_down", False)
 
 
 # ── Resource & Interface Check ────────────────────────────
@@ -222,7 +267,6 @@ def _check_router_resource(router: dict):
         from modules.mikrotik.service import get_resource
         resource = get_resource(name)
 
-        # Clear offline state kalau sebelumnya offline
         if _get_prev(name, "api_offline") == True:
             print(f"[alert] {name} API kembali reachable")
             _set_prev(name, "api_offline", False)
@@ -283,7 +327,9 @@ def _check_router_resource(router: dict):
         interfaces  = get_interfaces(name)
         down_ifaces = sorted([
             i["name"] for i in interfaces
-            if not i["running"] and not i["disabled"]
+            if not i["running"]
+            and not i["disabled"]
+            and i["name"] not in IGNORE_INTERFACES
         ])
         prev_down = _get_prev(name, "down_ifaces") or []
         new_down  = [i for i in down_ifaces if i not in prev_down]
@@ -327,7 +373,18 @@ def _monitor_loop():
             else:
                 print(f"[alert] Cek {len(routers)} router... ({datetime.now().strftime('%H:%M:%S')})")
                 for router in routers:
-                    _check_public_ip(router)
+                    mode    = router.get("monitor_mode", "both")
+                    name    = router["name"]
+                    ip_type = router.get("ip_type", "none")
+
+                    if mode == "passive":
+                        print(f"[alert] {name} mode passive — skip polling")
+                        continue
+
+                    # active atau both → polling
+                    if ip_type != "none":
+                        _check_public_ip(router)
+
                     _check_router_resource(router)
 
         except Exception as e:

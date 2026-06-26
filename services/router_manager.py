@@ -1,19 +1,27 @@
 """
 Router Manager — kelola daftar Mikrotik dari PostgreSQL.
-Support: list, get, add, update, delete, switch aktif.
+
+ip_type:
+  none   → tidak ada IP publik
+  single → 1 IP publik, 1 ISP
+  subnet → 1 ISP, banyak IP satu subnet
+  dual   → 2 ISP berbeda
+
+monitor_mode:
+  active  → bot polling saja
+  passive → tunggu Netwatch saja
+  both    → polling + terima Netwatch
 """
 
 from services.database import _execute
 
 
-# ── CRUD Router ───────────────────────────────────────────
 def get_all_routers(active_only: bool = True) -> list:
-    """Ambil semua router dari database."""
     sql = """
         SELECT id, name, host, port, username, password,
                location, description, is_active, type,
-               NULLIF(BTRIM(public_ip), '') AS public_ip,
-               NULLIF(BTRIM(public_ip2), '') AS public_ip2
+               public_ip, public_ip2, monitor_mode,
+               ip_type, isp1_name, isp2_name
         FROM routers
     """
     if active_only:
@@ -24,13 +32,12 @@ def get_all_routers(active_only: bool = True) -> list:
 
 
 def get_router(name: str) -> dict:
-    """Ambil satu router by name."""
     row = _execute(
         """
         SELECT id, name, host, port, username, password,
                location, description, is_active, type,
-               NULLIF(BTRIM(public_ip), '') AS public_ip,
-               NULLIF(BTRIM(public_ip2), '') AS public_ip2
+               public_ip, public_ip2, monitor_mode,
+               ip_type, isp1_name, isp2_name
         FROM routers WHERE name = %s AND is_active = true
         """,
         (name,), fetch="one"
@@ -40,22 +47,27 @@ def get_router(name: str) -> dict:
 
 def add_router(name: str, host: str, port: int, username: str,
                password: str, location: str = "", description: str = "",
-               public_ip: str = "", public_ip2: str = "") -> dict:
-    """Tambah router baru."""
+               public_ip: str = None, public_ip2: str = None,
+               monitor_mode: str = "both", ip_type: str = "none",
+               isp1_name: str = None, isp2_name: str = None) -> dict:
     _execute(
         """
-        INSERT INTO routers (name, host, port, username, password, location, description, public_ip, public_ip2)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+        INSERT INTO routers (name, host, port, username, password,
+                             location, description, public_ip, public_ip2,
+                             monitor_mode, ip_type, isp1_name, isp2_name)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
-        (name, host, port, username, password, location, description, public_ip, public_ip2)
+        (name, host, port, username, password,
+         location, description, public_ip, public_ip2,
+         monitor_mode, ip_type, isp1_name, isp2_name)
     )
     return get_router(name)
 
 
 def update_router(name: str, **kwargs) -> dict:
-    """Update field router."""
     allowed = {"host", "port", "username", "password", "location", "description",
-               "is_active", "public_ip", "public_ip2"}
+               "is_active", "public_ip", "public_ip2", "monitor_mode",
+               "ip_type", "isp1_name", "isp2_name"}
     fields  = {k: v for k, v in kwargs.items() if k in allowed}
     if not fields:
         return get_router(name)
@@ -69,17 +81,11 @@ def update_router(name: str, **kwargs) -> dict:
 
 
 def delete_router(name: str) -> bool:
-    """Soft delete router (set is_active = false)."""
-    _execute(
-        "UPDATE routers SET is_active = false WHERE name = %s",
-        (name,)
-    )
+    _execute("UPDATE routers SET is_active = false WHERE name = %s", (name,))
     return True
 
 
-# ── Session Router (switch aktif) ─────────────────────────
 def get_active_router(session_id: str) -> str | None:
-    """Ambil router yang sedang aktif untuk session ini. None = semua."""
     row = _execute(
         "SELECT active_router FROM session_router WHERE session_id = %s",
         (session_id,), fetch="one"
@@ -88,7 +94,6 @@ def get_active_router(session_id: str) -> str | None:
 
 
 def set_active_router(session_id: str, router_name: str | None):
-    """Set router aktif untuk session. None = semua router."""
     _execute(
         """
         INSERT INTO session_router (session_id, active_router, updated_at)
@@ -101,17 +106,13 @@ def set_active_router(session_id: str, router_name: str | None):
 
 
 def clear_active_router(session_id: str):
-    """Reset ke mode semua router."""
     set_active_router(session_id, None)
 
 
-# ── Koneksi test ──────────────────────────────────────────
 def test_router_connection(name: str) -> dict:
-    """Test koneksi ke router."""
     router = get_router(name)
     if not router:
         return {"success": False, "error": f"Router '{name}' tidak ditemukan"}
-
     try:
         from services.mikrotik_api import MikrotikAPI
         with MikrotikAPI(
