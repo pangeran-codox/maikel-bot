@@ -1,25 +1,26 @@
-version: '3.8'
+# Postgres TIDAK dijalankan di sini — Bang Ucup sudah punya container `postgres`
+# yang jalan terpisah (shared, dipakai stack lain juga). App di sini connect ke
+# situ lewat host.docker.internal (Docker Desktop Windows/Mac), bukan bikin
+# instance baru.
 
 services:
-  postgres:
-    image: postgres:16-alpine
-    container_name: maikel-db
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: maikel-app
     restart: unless-stopped
-    environment:
-      POSTGRES_DB:       maikel_bot
-      POSTGRES_USER:     maikel
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-maikel123}
+    env_file:
+      - .env
     ports:
-      - "5432:5432"
-    volumes:
-      - maikel_pgdata:/var/lib/postgresql/data
-      - ./database:/docker-entrypoint-initdb.d
+      - "8000:8000"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U maikel -d maikel_bot"]
-      interval: 10s
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
       timeout: 5s
-      retries: 5
-
-volumes:
-  maikel_pgdata:
-    driver: local
+      retries: 3
+      start_period: 10s
+    extra_hosts:
+      # Supaya "host.docker.internal" resolve juga kalau nanti dipindah ke Linux host.
+      # Di Docker Desktop (Windows/Mac) ini biasanya udah otomatis ada.
+      - "host.docker.internal:host-gateway"

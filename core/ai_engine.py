@@ -2,6 +2,7 @@ from config.settings import (
     LLM_PROVIDER,
     GROQ_API_KEY, GROQ_MODEL,
     OLLAMA_BASE_URL, OLLAMA_MODEL,
+    OPENROUTER_API_KEY, OPENROUTER_MODEL,
     STREAM_RESPONSE, MAX_TOKENS, TEMPERATURE,
 )
 
@@ -15,6 +16,13 @@ def _get_client():
     elif LLM_PROVIDER == "ollama":
         from openai import OpenAI
         return OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama"), OLLAMA_MODEL
+
+    elif LLM_PROVIDER == "openrouter":
+        from openai import OpenAI
+        return OpenAI(
+            base_url="https://openrouter.ai/api/v1",
+            api_key=OPENROUTER_API_KEY,
+        ), OPENROUTER_MODEL
 
     else:
         raise ValueError(f"LLM_PROVIDER tidak dikenal: {LLM_PROVIDER}")
@@ -69,4 +77,6 @@ def get_provider_info() -> dict:
         return {"provider": "Groq", "model": GROQ_MODEL, "type": "online"}
     elif LLM_PROVIDER == "ollama":
         return {"provider": "Ollama", "model": OLLAMA_MODEL, "type": "local"}
+    elif LLM_PROVIDER == "openrouter":
+        return {"provider": "OpenRouter", "model": OPENROUTER_MODEL, "type": "online"}
     return {"provider": "unknown", "model": "unknown", "type": "unknown"}

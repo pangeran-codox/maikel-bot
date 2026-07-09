@@ -8,11 +8,17 @@ CREATE TABLE IF NOT EXISTS users (
     username      VARCHAR(100) UNIQUE NOT NULL,
     display_name  VARCHAR(100),
     role          VARCHAR(20) NOT NULL DEFAULT 'guest',
+    phone         VARCHAR(20),
     password_hash VARCHAR(64),
     is_active     BOOLEAN DEFAULT true,
     created_at    TIMESTAMP DEFAULT NOW(),
     last_seen     TIMESTAMP
 );
+
+ALTER TABLE users
+ADD COLUMN IF NOT EXISTS phone VARCHAR(20);
+
+CREATE INDEX IF NOT EXISTS idx_users_phone ON users(phone);
 
 INSERT INTO users (username, display_name, role)
 VALUES ('owner', 'Abang', 'owner')
@@ -67,9 +73,51 @@ CREATE TABLE IF NOT EXISTS routers (
     location    VARCHAR(255),
     description TEXT,
     is_active   BOOLEAN DEFAULT true,
+    type        VARCHAR(20) DEFAULT 'main',
+    public_ip   VARCHAR(100),
+    public_ip2  VARCHAR(100),
     created_at  TIMESTAMP DEFAULT NOW(),
     updated_at  TIMESTAMP DEFAULT NOW()
 );
+
+ALTER TABLE routers
+ADD COLUMN IF NOT EXISTS type VARCHAR(20) DEFAULT 'main';
+
+ALTER TABLE routers
+ADD COLUMN IF NOT EXISTS public_ip VARCHAR(100);
+
+ALTER TABLE routers
+ADD COLUMN IF NOT EXISTS public_ip2 VARCHAR(100);
+
+-- Kolom di bawah ini dipakai services/router_manager.py & modules/mikrotik/netwatch.py
+-- (monitor_mode: active | passive | both — lihat docstring router_manager.py)
+ALTER TABLE routers
+ADD COLUMN IF NOT EXISTS monitor_mode VARCHAR(20) DEFAULT 'both';
+
+ALTER TABLE routers
+ADD COLUMN IF NOT EXISTS ip_type VARCHAR(20) DEFAULT 'none';
+
+ALTER TABLE routers
+ADD COLUMN IF NOT EXISTS isp1_name VARCHAR(100);
+
+ALTER TABLE routers
+ADD COLUMN IF NOT EXISTS isp2_name VARCHAR(100);
+
+-- ── Lab Router Mapping ────────────────────────────────────
+CREATE TABLE IF NOT EXISTS lab_router (
+    id          SERIAL PRIMARY KEY,
+    lab_id      INTEGER NOT NULL UNIQUE,
+    lab_name    VARCHAR(255) NOT NULL,
+    router_name VARCHAR(100) NOT NULL REFERENCES routers(name) ON DELETE CASCADE,
+    nat_comment VARCHAR(255) NOT NULL,
+    dhcp_server VARCHAR(100) NOT NULL,
+    is_active   BOOLEAN DEFAULT true,
+    created_at  TIMESTAMP DEFAULT NOW(),
+    updated_at  TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_lab_router_lab_id ON lab_router(lab_id);
+CREATE INDEX IF NOT EXISTS idx_lab_router_router_name ON lab_router(router_name);
 
 -- ── Session Router ────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS session_router (

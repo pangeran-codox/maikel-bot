@@ -133,14 +133,10 @@ class MikrotikAPI:
         sentence = [command]
         if params:
             sentence.extend(params)
-        sentence.append("=.proplist=" + ",".join(params) if params and params[0].startswith(".proplist") else "")
-        # Bersihkan empty string
-        sentence = [s for s in sentence if s]
 
         self._send_sentence(sentence)
 
         results = []
-        current = {}
 
         while True:
             words = self._read_sentence()
@@ -152,7 +148,7 @@ class MikrotikAPI:
             if reply_type == "!re":
                 current = {}
                 for word in words[1:]:
-                    if "=" in word and word.startswith("="):
+                    if word.startswith("=") and "=" in word[1:]:
                         key, _, value = word[1:].partition("=")
                         current[key] = value
                 results.append(current)
