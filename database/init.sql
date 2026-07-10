@@ -89,6 +89,7 @@ ADD COLUMN IF NOT EXISTS public_ip VARCHAR(100);
 ALTER TABLE routers
 ADD COLUMN IF NOT EXISTS public_ip2 VARCHAR(100);
 
+<<<<<<< HEAD
 -- Kolom di bawah ini dipakai services/router_manager.py & modules/mikrotik/netwatch.py
 -- (monitor_mode: active | passive | both — lihat docstring router_manager.py)
 ALTER TABLE routers
@@ -103,6 +104,8 @@ ADD COLUMN IF NOT EXISTS isp1_name VARCHAR(100);
 ALTER TABLE routers
 ADD COLUMN IF NOT EXISTS isp2_name VARCHAR(100);
 
+=======
+>>>>>>> 4864b1025873199ba947d7993d68c5bb61d7caee
 -- ── Lab Router Mapping ────────────────────────────────────
 CREATE TABLE IF NOT EXISTS lab_router (
     id          SERIAL PRIMARY KEY,
