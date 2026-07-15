@@ -17,12 +17,25 @@ def _get_client(router: dict) -> MikrotikAPI:
 
 
 def _get_default_router() -> dict:
-    """Ambil config router dari .env sebagai fallback."""
+    """
+    Ambil router pertama (by id) dari database sebagai default.
+    Fallback ke env hanya kalau DB benar-benar kosong/error.
+    """
+    try:
+        from services.router_manager import get_all_routers
+        routers = get_all_routers(active_only=True)
+        if routers:
+            return routers[0]
+    except Exception as e:
+        print(f"[service] Warning: gagal ambil router dari DB: {e}")
+
+    # Fallback ke env — hanya kalau DB kosong/tidak tersedia
     from modules.mikrotik.config import (
         MIKROTIK_HOST, MIKROTIK_PORT,
         MIKROTIK_USER, MIKROTIK_PASSWORD,
         MIKROTIK_TIMEOUT,
     )
+    print("[service] WARNING: pakai config .env sebagai fallback router")
     return {
         "name":     "main",
         "host":     MIKROTIK_HOST,
@@ -34,15 +47,19 @@ def _get_default_router() -> dict:
 
 
 def _resolve_router(router_name: str = None) -> dict:
-    """Resolve router dari DB atau fallback ke .env."""
+    """
+    Resolve router dari DB berdasarkan nama.
+    Kalau nama tidak diberikan, ambil router default (pertama di DB).
+    """
     if router_name:
         try:
             from services.router_manager import get_router
             router = get_router(router_name)
             if router:
                 return router
-        except Exception:
-            pass
+            print(f"[service] Router '{router_name}' tidak ditemukan di DB, pakai default")
+        except Exception as e:
+            print(f"[service] Warning: gagal ambil router '{router_name}': {e}")
     return _get_default_router()
 
 

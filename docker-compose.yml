@@ -15,7 +15,7 @@ services:
     ports:
       - "8000:8000"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -24,3 +24,31 @@ services:
       # Supaya "host.docker.internal" resolve juga kalau nanti dipindah ke Linux host.
       # Di Docker Desktop (Windows/Mac) ini biasanya udah otomatis ada.
       - "host.docker.internal:host-gateway"
+    depends_on:
+      baileys:
+        condition: service_started
+
+  baileys:
+    build:
+      context: ./baileys-gateway
+      dockerfile: Dockerfile
+    container_name: maikel-baileys
+    restart: unless-stopped
+    ports:
+      - "3002:3002"
+    volumes:
+      # Persist sesi WA supaya tidak perlu scan ulang setiap container restart
+      - baileys_auth:/app/auth_info
+    environment:
+      PORT: 3002
+      AUTH_DIR: /app/auth_info
+      LOG_LEVEL: silent
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3002/', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  baileys_auth:

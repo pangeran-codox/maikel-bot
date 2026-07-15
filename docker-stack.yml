@@ -2,18 +2,8 @@
 # Buat deploy ke Docker Swarm (tameng), BUKAN buat `docker compose up` lokal.
 # Pakai docker-compose.yml biasa buat dev.
 #
-# Beda penting dari docker-compose.yml:
-#   - Tidak ada `build:` — stack deploy cuma bisa pakai image jadi, jadi
-#     image di-build & di-push/load duluan (lihat deploy.sh).
-#   - Tidak ada `env_file:` — Swarm gak baca .env otomatis. Semua env var
-#     di sini pakai interpolasi ${VAR}, jadi WAJIB:
-#         set -a; source .env; set +a
-#     sebelum `docker stack deploy`, sama seperti stack-stack lain di tameng.
-#   - Network dianggap sudah ada (overlay yang sama dipakai stack lain),
-#     bukan dibikin baru di sini.
-#
 # Deploy:
-#   set -a && source .env && set +a
+#   set -a && source .env.production && set +a
 #   docker stack deploy -c docker-stack.yml maikel-bot
 
 version: '3.8'
@@ -27,19 +17,16 @@ services:
       GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       OPENROUTER_MODEL: ${OPENROUTER_MODEL:-}
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
 
-      DB_HOST: ${DB_HOST}
+      DB_HOST: ${DB_HOST:-postgres}
       DB_PORT: ${DB_PORT:-5432}
       DB_NAME: ${DB_NAME:-maikel_bot}
-      DB_USER: ${DB_USER:-maikel}
+      DB_USER: ${DB_USER:-laravel}
       DB_PASSWORD: ${DB_PASSWORD}
       DB_POOL_MIN: ${DB_POOL_MIN:-1}
       DB_POOL_MAX: ${DB_POOL_MAX:-10}
 
       MEMORY_BACKEND: ${MEMORY_BACKEND:-postgres}
-      MEMORY_DIR: ${MEMORY_DIR:-memory_store}
       MAX_HISTORY_MESSAGES: ${MAX_HISTORY_MESSAGES:-20}
 
       BOT_PASSWORD: ${BOT_PASSWORD}
@@ -53,16 +40,16 @@ services:
 
       ACTIVE_MODULES: ${ACTIVE_MODULES:-mikrotik}
 
-      MIKROTIK_HOST: ${MIKROTIK_HOST}
+      MIKROTIK_HOST: ${MIKROTIK_HOST:-}
       MIKROTIK_PORT: ${MIKROTIK_PORT:-8728}
-      MIKROTIK_USER: ${MIKROTIK_USER}
-      MIKROTIK_PASSWORD: ${MIKROTIK_PASSWORD}
+      MIKROTIK_USER: ${MIKROTIK_USER:-admin}
+      MIKROTIK_PASSWORD: ${MIKROTIK_PASSWORD:-}
       MIKROTIK_TIMEOUT: ${MIKROTIK_TIMEOUT:-10}
       MONITOR_INTERFACES: ${MONITOR_INTERFACES:-}
 
       FONNTE_TOKEN: ${FONNTE_TOKEN:-}
       FONNTE_URL: ${FONNTE_URL:-https://api.fonnte.com/send}
-      BAILEYS_URL: ${BAILEYS_URL:-}
+      BAILEYS_URL: http://maikel-bot_baileys:3002
 
       ADMIN_PHONES: ${ADMIN_PHONES:-}
 
@@ -75,6 +62,7 @@ services:
         mode: host
     networks:
       - stack-net
+      - shared-net
     deploy:
       mode: replicated
       replicas: 1
@@ -89,7 +77,41 @@ services:
         limits:
           memory: 512M
 
+  baileys:
+    image: ${MAIKEL_IMAGE:-iswant/maikel-bot}-baileys:${MAIKEL_TAG:-latest}
+    ports:
+      - target: 3002
+        published: ${BAILEYS_PORT:-3002}
+        mode: host
+    volumes:
+      - baileys_auth:/app/auth_info
+    environment:
+      PORT: 3002
+      AUTH_DIR: /app/auth_info
+      LOG_LEVEL: silent
+    networks:
+      - stack-net
+    deploy:
+      mode: replicated
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+      update_config:
+        order: start-first
+        failure_action: rollback
+      resources:
+        limits:
+          memory: 256M
+
+volumes:
+  baileys_auth:
+
 networks:
   stack-net:
     external: true
     name: ${SWARM_NETWORK:-tameng-overlay}
+  shared-net:
+    external: true
+    name: shared_network

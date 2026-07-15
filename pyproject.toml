@@ -1,0 +1,41 @@
+[project]
+name = "maikel-bot"
+version = "1.0.0"
+description = "Asisten AI personal berbasis Python untuk monitoring Mikrotik dan integrasi WhatsApp"
+requires-python = ">=3.10"
+authors = [
+    { name = "Maikel" }
+]
+dependencies = [
+    "groq>=0.9.0",
+    "openai>=1.30.0",
+    "python-dotenv>=1.0.0",
+    "colorama>=0.4.6",
+    "psycopg2-binary>=2.9.0",
+    "fastapi>=0.110.0",
+    "uvicorn[standard]>=0.29.0",
+    "requests>=2.31.0",
+    "httpx>=0.27.0",
+    "pydantic>=2.0.0",
+    "routeros-api>=0.2.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "ruff>=0.5.0",
+    "black>=24.0.0",
+    "mypy>=1.10.0",
+]
+
+[tool.black]
+line-length = 100
+target-version = ['py310']
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+warn_unused_configs = true

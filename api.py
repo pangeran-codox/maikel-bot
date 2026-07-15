@@ -29,16 +29,12 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"[startup] WARNING: Gagal start netwatch silence monitor: {e}")
     yield
-<<<<<<< HEAD
     # Shutdown — tutup connection pool database dengan rapi
     try:
         from services.database import close_pool
         close_pool()
     except Exception as e:
         print(f"[shutdown] WARNING: Gagal menutup DB pool: {e}")
-=======
-    # Shutdown — tidak perlu cleanup, daemon thread otomatis berhenti
->>>>>>> 4864b1025873199ba947d7993d68c5bb61d7caee
 
 
 app = FastAPI(title="Maikel Bot API", version="1.0.0", lifespan=lifespan)

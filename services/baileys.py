@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-BAILEYS_URL = os.getenv("BAILEYS_URL", "http://170.1.0.9:3001")
+BAILEYS_URL = os.getenv("BAILEYS_URL", "http://baileys:3002")
 
 
 def send_wa(phone: str, message: str) -> dict:
@@ -80,7 +80,16 @@ def send_wa_multi(phones: list, message: str) -> list:
 
 
 def get_admin_phones() -> list:
-    """Ambil daftar nomor admin dari .env."""
+    """Ambil daftar nomor admin dari database (role owner + admin)."""
+    try:
+        from services.identity import get_admin_phones as _db_admin_phones
+        phones = _db_admin_phones()
+        if phones:
+            return phones
+    except Exception as e:
+        print(f"[baileys] Warning: gagal ambil admin phones dari DB: {e}")
+
+    # Fallback ke .env kalau DB tidak tersedia
     raw = os.getenv("ADMIN_PHONES", "")
     return [p.strip() for p in raw.split(",") if p.strip()]
 

@@ -2,11 +2,6 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# curl dipakai buat healthcheck endpoint FastAPI di docker-compose
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
-
 # Install dependencies dulu (layer terpisah biar cache efektif kalau cuma source yang berubah)
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

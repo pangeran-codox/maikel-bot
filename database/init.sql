@@ -109,15 +109,22 @@ ADD COLUMN IF NOT EXISTS isp2_name VARCHAR(100);
 -- ── Lab Router Mapping ────────────────────────────────────
 CREATE TABLE IF NOT EXISTS lab_router (
     id          SERIAL PRIMARY KEY,
-    lab_id      INTEGER NOT NULL UNIQUE,
+    lab_id      INTEGER NOT NULL UNIQUE,  -- sama dengan bot_lab_id di Laravel mikrotik_labs
     lab_name    VARCHAR(255) NOT NULL,
     router_name VARCHAR(100) NOT NULL REFERENCES routers(name) ON DELETE CASCADE,
     nat_comment VARCHAR(255) NOT NULL,
     dhcp_server VARCHAR(100) NOT NULL,
+    network     VARCHAR(50),              -- "192.168.70.0/24"
+    vlan_id     SMALLINT,
+    interface   VARCHAR(100),
     is_active   BOOLEAN DEFAULT true,
     created_at  TIMESTAMP DEFAULT NOW(),
     updated_at  TIMESTAMP DEFAULT NOW()
 );
+
+ALTER TABLE lab_router ADD COLUMN IF NOT EXISTS network    VARCHAR(50);
+ALTER TABLE lab_router ADD COLUMN IF NOT EXISTS vlan_id    SMALLINT;
+ALTER TABLE lab_router ADD COLUMN IF NOT EXISTS interface  VARCHAR(100);
 
 CREATE INDEX IF NOT EXISTS idx_lab_router_lab_id ON lab_router(lab_id);
 CREATE INDEX IF NOT EXISTS idx_lab_router_router_name ON lab_router(router_name);
