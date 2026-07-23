@@ -1,7 +1,6 @@
 # Postgres TIDAK dijalankan di sini — Bang Ucup sudah punya container `postgres`
-# yang jalan terpisah (shared, dipakai stack lain juga). App di sini connect ke
-# situ lewat host.docker.internal (Docker Desktop Windows/Mac), bukan bikin
-# instance baru.
+# yang jalan terpisah (shared, dipakai stack lain juga).
+# App di sini connect ke situ DAN ke lab_app lewat network eksternal `network`.
 
 services:
   app:
@@ -21,12 +20,12 @@ services:
       retries: 3
       start_period: 10s
     extra_hosts:
-      # Supaya "host.docker.internal" resolve juga kalau nanti dipindah ke Linux host.
-      # Di Docker Desktop (Windows/Mac) ini biasanya udah otomatis ada.
       - "host.docker.internal:host-gateway"
     depends_on:
       baileys:
         condition: service_started
+    networks:
+      - network
 
   baileys:
     build:
@@ -37,7 +36,6 @@ services:
     ports:
       - "3002:3002"
     volumes:
-      # Persist sesi WA supaya tidak perlu scan ulang setiap container restart
       - baileys_auth:/app/auth_info
     environment:
       PORT: 3002
@@ -49,6 +47,13 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+    networks:
+      - network
 
 volumes:
   baileys_auth:
+
+networks:
+  network:
+    name: network
+    external: true
